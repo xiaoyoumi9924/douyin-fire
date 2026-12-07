@@ -30,6 +30,8 @@ arguments = [
     "--collect-all",
     "app",
     "--collect-all",
+    "ui",
+    "--collect-all",
     "playwright",
     "--collect-all",
     "dotenv",

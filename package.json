@@ -43,9 +43,11 @@
     ],
     "mac": {
       "category": "public.app-category.utilities",
+      "icon": "desktop/assets/app-icon.icns",
       "target": ["dmg"]
     },
     "win": {
+      "icon": "desktop/assets/app-icon.ico",
       "target": ["nsis"]
     },
     "nsis": {
@@ -53,6 +55,7 @@
       "allowToChangeInstallationDirectory": true
     },
     "linux": {
+      "icon": "desktop/assets/app-icon.png",
       "category": "Utility",
       "maintainer": "Douyin Fire Maintainers <311762328+xiaoyoumi9924@users.noreply.github.com>",
       "target": ["AppImage"]

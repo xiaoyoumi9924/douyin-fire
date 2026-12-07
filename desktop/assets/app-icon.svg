@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="background" x1="120" y1="96" x2="904" y2="946" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF9EF"/>
+      <stop offset=".56" stop-color="#FFF2DF"/>
+      <stop offset="1" stop-color="#F2DCC0"/>
+    </linearGradient>
+    <radialGradient id="warmth" cx="0" cy="0" r="1" gradientTransform="matrix(0 478 -478 0 512 542)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F6A53D" stop-opacity=".2"/>
+      <stop offset=".62" stop-color="#E8893C" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#E8893C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flame" x1="419" y1="245" x2="646" y2="760" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFC960"/>
+      <stop offset=".28" stop-color="#FFAA37"/>
+      <stop offset=".66" stop-color="#F47D2E"/>
+      <stop offset="1" stop-color="#DB5423"/>
+    </linearGradient>
+    <linearGradient id="core" x1="471" y1="535" x2="555" y2="686" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF1C3"/>
+      <stop offset="1" stop-color="#FFCE62"/>
+    </linearGradient>
+    <filter id="shadow" x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="20" result="blur"/>
+      <feOffset dy="22" result="offset"/>
+      <feColorMatrix in="offset" values="0 0 0 0 0.36 0 0 0 0 0.16 0 0 0 0 0.055 0 0 0 .24 0" result="shadow"/>
+      <feMerge>
+        <feMergeNode in="shadow"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#background)"/>
+  <rect width="1024" height="1024" fill="url(#warmth)"/>
+  <g transform="translate(-153.6 -103.6) scale(1.3)" filter="url(#shadow)">
+    <path d="M511 182c-43 94-109 165-139 261-38 121 3 239 96 290 74 40 163 18 214-46 54-67 52-163 7-240-27-48-64-86-84-125-17 60-43 106-64 133-5 7-11 10-18 10-7 0-13-3-19-10C507 465 530 280 511 182Z" fill="url(#flame)" stroke="#FFE6B1" stroke-opacity=".3" stroke-width="3"/>
+    <path d="M510 508c20 29 48 54 53 87 6 34-12 63-42 70-32 8-60-12-63-42-3-30 17-60 40-90 1 25 8 42 20 54 10-27 3-54-8-79Z" fill="url(#core)"/>
+    <path d="M432 378c-25 65-34 125-21 178 9 40 26 73 51 98" fill="none" stroke="#FFF4D6" stroke-opacity=".24" stroke-width="9" stroke-linecap="round"/>
+  </g>
+</svg>

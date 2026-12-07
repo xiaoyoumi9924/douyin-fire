@@ -58,6 +58,27 @@ jobs:
       - name: Build Python backend
         run: python desktop/build_backend.py
 
+      - name: Verify Python backend bundle
+        shell: python
+        run: |
+          import os, subprocess
+          from pathlib import Path
+
+          exe_name = "douyin-fire-backend.exe" if os.name == "nt" else "douyin-fire-backend"
+          exe = Path("dist/backend/douyin-fire-backend") / exe_name
+          internal = exe.parent / "_internal"
+          required = [
+              exe,
+              internal / "ui/static/index.html",
+              internal / "ui/static/js/app.js",
+              internal / "ui/static/styles/base.css",
+              internal / "config/stickers.json",
+          ]
+          missing = [str(path) for path in required if not path.exists()]
+          assert not missing, f"Missing bundled backend assets: {missing}"
+          result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+          assert result.returncode == 2, f"Unexpected backend exit code {result.returncode}: {result.stderr}"
+
       - name: Bundle Playwright browser
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/douyin-fire-browsers
