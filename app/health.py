@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app.browser import AuthenticationError, RiskControlError, open_douyin, open_private_messages
 from app.history import run_lock
+from app.holidays import VALID_UNTIL, days_until_expiry
 from app.contacts import write_cache
 
 CACHE_NAME = "login-health.json"
@@ -78,6 +79,11 @@ def report(state, scheduler):
     now = datetime.fromisoformat(state["now"]) if state.get("now") else datetime.now().astimezone()
     if pending and attempts.get("date") == now.date().isoformat() and isinstance(attempts.get("attempts"), int) and attempts["attempts"] >= 3:
         add("今日自动尝试已达上限", "今天最多自动尝试 3 次；请先查看失败原因，处理后可手动运行", "history")
+    holiday_remaining = days_until_expiry(now.date())
+    if holiday_remaining < 0:
+        add("内置节日表已到期", f"内置中国节日表仅覆盖至 {VALID_UNTIL}，请更新应用或在消息配置中添加自定义节日日期", "messages")
+    elif holiday_remaining <= 60:
+        add("内置节日表即将到期", f"内置中国节日表将在 {holiday_remaining} 天后（{VALID_UNTIL}）到期，请提前更新应用或添加自定义节日", "messages")
     if not issues and pending:
         schedule = state.get("schedule", {})
         before = (now.hour, now.minute) < (schedule.get("hour", 0), schedule.get("minute", 0))
@@ -101,7 +107,7 @@ def task_summary(state, scheduler, issues):
         return {"status": "attention", "title": "今天有发送失败", "detail": "查看失败原因，处理后再决定是否补跑。", "action": "history"}
     if state.get("allTargetsComplete") and state.get("friends"):
         return {"status": "complete", "title": "今日发送已完成", "detail": "当前启用好友的今日消息均已确认发送。", "action": "history"}
-    blockers = [issue for issue in issues if issue["title"] not in {"尚未到设定时间", "等待下一次补跑检查"}]
+    blockers = [issue for issue in issues if issue["title"] not in {"尚未到设定时间", "等待下一次补跑检查", "内置节日表即将到期", "内置节日表已到期"}]
     if blockers:
         return {"status": "attention", "title": blockers[0]["title"], "detail": blockers[0]["detail"], "action": blockers[0]["action"]}
     if pending:

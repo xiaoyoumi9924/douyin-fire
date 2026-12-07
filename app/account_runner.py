@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from typing import Iterator
 from dotenv import dotenv_values, load_dotenv
 
 from app.accounts import load_account_records, load_accounts
+from app.artifacts import emit_panel_event
 from app.config import ConfigError, load_settings
 from app.history import run_lock
 from app.main import LOGGER, _configure_logging, _parse_cli_args, run
@@ -70,6 +72,7 @@ def run_all_accounts(account_id: str | None = None) -> int:
         # 先按默认产物目录配置账号日志，保证账号内任何失败都带 [账号id] 前缀；
         # 若账号 env 显式指定了 ARTIFACTS_DIR，进入账号环境后会重定向。
         _configure_logging(Path("artifacts") / account.id, label=account.id, reset=True)
+        emit_panel_event("account", accountId=account.id)
         LOGGER.info("开始执行任务")
         try:
             with account_env(
@@ -82,13 +85,18 @@ def run_all_accounts(account_id: str | None = None) -> int:
             ):
                 settings = load_settings(account.env_file)
                 _configure_logging(settings.artifacts_dir, label=account.id, reset=True)
+                effective_not_before = args.not_before
+                if args.catch_up:
+                    account_not_before = _account_schedule_not_before(settings.task_config_path)
+                    if account_not_before is not None:
+                        effective_not_before = account_not_before
                 with run_lock(settings.artifacts_dir / "run.lock"):
                     code = asyncio.run(
                         run(
                             dry_run=args.dry_run,
                             env_file=str(account.env_file),
                             catch_up=args.catch_up,
-                            not_before=args.not_before,
+                            not_before=effective_not_before,
                             **({"review_message": args.review_message} if getattr(args, "review_message", None) else {}),
                         )
                     )
@@ -108,6 +116,21 @@ def run_all_accounts(account_id: str | None = None) -> int:
     failed = sum(1 for _, status, _ in summary if status == "failed")
     LOGGER.info("多账号执行结束: 成功 %d，失败 %d", len(summary) - failed, failed)
     return 1 if failed else 0
+
+
+def _account_schedule_not_before(task_config_path: Path) -> str | None:
+    """读取账户独立的每日运行时间（若存在），用于多账户差异化定时门禁。"""
+    try:
+        raw = json.loads(Path(task_config_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+    sched = raw.get("schedule") if isinstance(raw, dict) else None
+    if not isinstance(sched, dict):
+        return None
+    hour, minute = sched.get("hour"), sched.get("minute")
+    if type(hour) is int and type(minute) is int and 0 <= hour <= 23 and 0 <= minute <= 59:
+        return f"{hour:02d}:{minute:02d}"
+    return None
 
 
 def _load_account_env(env_file: Path, defaults: dict[str, str] | None = None) -> dict[str, str]:

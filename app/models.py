@@ -22,6 +22,7 @@ class Target:
     name: str
     messages: tuple[Message, ...]
     enabled: bool = True
+    conversation_id: str | None = None
 
 
 @dataclass(frozen=True)

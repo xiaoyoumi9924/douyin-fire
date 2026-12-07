@@ -1,8 +1,10 @@
 """Verified, year-specific greetings. Never repeat lunar dates as MM-DD."""
-from datetime import date
+from datetime import date, timedelta
 
 VALID_FROM = "2026-11-13"
-VALID_UNTIL = "2027-11-13"
+VALID_UNTIL = "2030-12-31"
+# 农历节日逐年核对（每年公历日期不同，禁止按 MM-DD 重复）。2026–2027 年取自香港天文台
+# 日历；2028–2030 年按公开万年历核对，并校验了除夕/春节/元宵及中秋/重阳的农历天数间隔。
 SOURCE = "https://www.hko.gov.hk/tc/gts/time/calendar/pdf/files/2027.pdf"
 # Celebratory festivals only; Qingming is deliberately not given a '快乐' greeting.
 HOLIDAYS = (
@@ -17,6 +19,40 @@ HOLIDAYS = (
     ("2027-09-15", "中秋节", "中秋节快乐"),
     ("2027-10-01", "国庆节", "国庆节快乐"),
     ("2027-10-08", "重阳节", "重阳节快乐"),
+    ("2027-12-22", "冬至", "冬至快乐"),
+    ("2028-01-01", "元旦", "新年快乐"),
+    ("2028-01-25", "除夕", "除夕快乐"),
+    ("2028-01-26", "春节", "新年快乐"),
+    ("2028-02-09", "元宵节", "元宵节快乐"),
+    ("2028-05-01", "劳动节", "劳动节快乐"),
+    ("2028-05-28", "端午节", "端午节快乐"),
+    ("2028-08-26", "七夕节", "七夕节快乐"),
+    ("2028-10-01", "国庆节", "国庆节快乐"),
+    ("2028-10-03", "中秋节", "中秋节快乐"),
+    ("2028-10-26", "重阳节", "重阳节快乐"),
+    ("2028-12-21", "冬至", "冬至快乐"),
+    ("2029-01-01", "元旦", "新年快乐"),
+    ("2029-02-12", "除夕", "除夕快乐"),
+    ("2029-02-13", "春节", "新年快乐"),
+    ("2029-02-27", "元宵节", "元宵节快乐"),
+    ("2029-05-01", "劳动节", "劳动节快乐"),
+    ("2029-06-16", "端午节", "端午节快乐"),
+    ("2029-08-16", "七夕节", "七夕节快乐"),
+    ("2029-09-22", "中秋节", "中秋节快乐"),
+    ("2029-10-01", "国庆节", "国庆节快乐"),
+    ("2029-10-16", "重阳节", "重阳节快乐"),
+    ("2029-12-21", "冬至", "冬至快乐"),
+    ("2030-01-01", "元旦", "新年快乐"),
+    ("2030-02-02", "除夕", "除夕快乐"),
+    ("2030-02-03", "春节", "新年快乐"),
+    ("2030-02-17", "元宵节", "元宵节快乐"),
+    ("2030-05-01", "劳动节", "劳动节快乐"),
+    ("2030-06-05", "端午节", "端午节快乐"),
+    ("2030-08-05", "七夕节", "七夕节快乐"),
+    ("2030-09-12", "中秋节", "中秋节快乐"),
+    ("2030-10-01", "国庆节", "国庆节快乐"),
+    ("2030-10-05", "重阳节", "重阳节快乐"),
+    ("2030-12-22", "冬至", "冬至快乐"),
 )
 
 
@@ -24,5 +60,16 @@ def greeting_for(day):
     return next(({"date": when, "name": name, "text": text} for when, name, text in HOLIDAYS if when == day), None)
 
 
-def calendar_from(today: date):
-    return [{"date": when, "name": name, "text": text} for when, name, text in HOLIDAYS if when >= today.isoformat()]
+def calendar_from(today: date, *, horizon_days: int | None = 365):
+    start = today.isoformat()
+    end = (today + timedelta(days=horizon_days)).isoformat() if horizon_days is not None else VALID_UNTIL
+    return [
+        {"date": when, "name": name, "text": text}
+        for when, name, text in HOLIDAYS
+        if start <= when <= end
+    ]
+
+
+def days_until_expiry(today: date) -> int:
+    """内置节日表剩余天数；负数表示已过期。"""
+    return (date.fromisoformat(VALID_UNTIL) - today).days

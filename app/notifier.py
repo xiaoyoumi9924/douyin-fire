@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -24,9 +25,86 @@ NOTIFY_TIMEZONE = timezone(timedelta(hours=8), name="Asia/Shanghai")
 LOGGER = logging.getLogger("douyin_sender")
 
 
-async def send_macos_notification(dry_run: bool, results: list[TargetResult]) -> None:
-    """在 macOS 任务结束时显示本机通知；通知失败不影响发送结果。"""
-    if sys.platform != "darwin":
+_WINDOWS_TOAST_SCRIPT = (
+    "$ErrorActionPreference = 'Stop'\n"
+    "$t = $env:DOUYIN_NOTIFY_TITLE\n"
+    "$b = $env:DOUYIN_NOTIFY_BODY\n"
+    "try {\n"
+    "  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null\n"
+    "  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null\n"
+    "  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument\n"
+    "  $escapedT = [System.Security.SecurityElement]::Escape($t)\n"
+    "  $escapedB = [System.Security.SecurityElement]::Escape($b)\n"
+    "  $xml.LoadXml(\"<toast><visual><binding template='ToastText02'><text id='1'>$escapedT</text><text id='2'>$escapedB</text></binding></visual></toast>\")\n"
+    "  $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)\n"
+    "  [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Douyin Fire').Show($toast)\n"
+    "} catch {\n"
+    "  Add-Type -AssemblyName System.Windows.Forms\n"
+    "  $n = New-Object System.Windows.Forms.NotifyIcon\n"
+    "  $n.Icon = [System.Drawing.SystemIcons]::Information\n"
+    "  $n.BalloonTipTitle = $t\n"
+    "  $n.BalloonTipText = $b\n"
+    "  $n.Visible = $true\n"
+    "  $n.ShowBalloonTip(5000)\n"
+    "  Start-Sleep -Milliseconds 300\n"
+    "  $n.Dispose()\n"
+    "}\n"
+)
+
+
+def local_notification_available() -> bool:
+    """当前系统是否支持原生桌面通知（macOS / Windows / Linux notify-send）。"""
+    if sys.platform == "darwin":
+        return True
+    if sys.platform == "win32":
+        return True
+    if sys.platform.startswith("linux"):
+        return bool(shutil.which("notify-send"))
+    return False
+
+
+def deliver_local_notification(title: str, body: str) -> None:
+    """跨平台发送本机原生桌面通知；不支持时抛出 ValueError。"""
+    if sys.platform == "darwin":
+        script = "on run argv\n display notification (item 1 of argv) with title (item 2 of argv)\nend run"
+        subprocess.run(
+            ["/usr/bin/osascript", "-e", script, body, title],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        return
+    if sys.platform == "win32":
+        encoded = base64.b64encode(_WINDOWS_TOAST_SCRIPT.encode("utf-16-le")).decode("ascii")
+        env = {**os.environ, "DOUYIN_NOTIFY_TITLE": title, "DOUYIN_NOTIFY_BODY": body}
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+        )
+        return
+    if sys.platform.startswith("linux"):
+        notify_send = shutil.which("notify-send")
+        if not notify_send:
+            raise ValueError("当前系统未安装 notify-send，暂不支持本机通知")
+        subprocess.run(
+            [notify_send, "--app-name=抖音自动续火花", "--", title, body],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        return
+    raise ValueError("当前系统暂不支持本机通知")
+
+
+async def send_local_notification(dry_run: bool, results: list[TargetResult]) -> None:
+    """在任务结束时显示本机原生通知；通知失败不影响发送结果。"""
+    if not local_notification_available():
         return
 
     succeeded = sum(result.status == "success" for result in results)
@@ -34,19 +112,16 @@ async def send_macos_notification(dry_run: bool, results: list[TargetResult]) ->
     unknown = sum(result.status == "unknown" for result in results)
     mode = "检查完成" if dry_run else "发送完成"
     body = f"{mode}：成功 {succeeded} 位，失败 {failed} 位，待核对 {unknown} 位"
-    script = 'on run argv\n display notification (item 1 of argv) with title "抖音自动续火花"\nend run'
 
     try:
-        await asyncio.to_thread(
-            subprocess.run,
-            ["/usr/bin/osascript", "-e", script, body],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=8,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        LOGGER.warning("发送 macOS 通知失败：%s", exc)
+        await asyncio.to_thread(deliver_local_notification, "抖音自动续火花", body)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        LOGGER.warning("发送本机通知失败：%s", exc)
+
+
+async def send_macos_notification(dry_run: bool, results: list[TargetResult]) -> None:
+    """兼容旧函数名：委托给跨平台本机原生通知。"""
+    await send_local_notification(dry_run, results)
 
 
 async def send_dingtalk_notification(

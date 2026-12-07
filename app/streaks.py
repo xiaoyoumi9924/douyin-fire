@@ -5,6 +5,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 SOURCE = 'chat-list-dom-v1'
 
 
+def _resolve_zone(timezone: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(timezone)
+    except (ValueError, ZoneInfoNotFoundError):
+        return ZoneInfo("Asia/Shanghai")
+
+
 def valid_days(value):
     return type(value) is int and 1 <= value <= 36500
 
@@ -72,12 +79,12 @@ def snapshot(cache, names, now=None, timezone='Asia/Shanghai', progress=None):
     return output
 
 
-def record_success(folder, results, dry_run, now=None):
+def record_success(folder, results, dry_run, now=None, timezone="Asia/Shanghai"):
     if dry_run:
         return
     from app.contacts import write_cache
     import json
-    now = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+    now = now or datetime.now(_resolve_zone(timezone))
     progress = load_progress(folder)
     try:
         cache = json.loads((folder / 'chat-list.json').read_text())
@@ -126,11 +133,11 @@ def view_progress(folder):
         return {'baselines': {}, 'successDays': {}}
 
 
-def remember_baselines(folder, cache):
+def remember_baselines(folder, cache, timezone="Asia/Shanghai"):
     from app.contacts import write_cache
     progress = load_progress(folder)
     rows = cache.get('contacts', []) if isinstance(cache, dict) else []
-    now = datetime.now(ZoneInfo('Asia/Shanghai'))
+    now = datetime.now(_resolve_zone(timezone))
     changed = False
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or not isinstance(row.get('name'), str):

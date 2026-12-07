@@ -101,6 +101,7 @@ def finish_contacts(entries, ambiguous: set[str], complete: bool) -> dict:
     for row in rows:
         counts[row["name"]] = counts.get(row["name"], 0) + 1
     contacts = []
+    identities: dict[str, str] = {}
     for name in dict.fromkeys(row["name"] for row in rows):
         reason = "同名会话，请手动核对" if name in ambiguous or counts[name] > 1 else ""
         if len(name) > 32 or any(ord(char) < 32 for char in name):
@@ -109,8 +110,10 @@ def finish_contacts(entries, ambiguous: set[str], complete: bool) -> dict:
         match = next(row for row in rows if row["name"] == name)
         if not reason and valid_days(match.get("streakDays")):
             contact.update(streakDays=match["streakDays"], streakSource=STREAK_SOURCE)
+        if not reason and isinstance(match.get("identity"), str) and match["identity"].strip() and len(match["identity"].strip()) <= 256:
+            identities[name] = match["identity"].strip()
         contacts.append(contact)
-    return {"contacts": contacts, "complete": complete, "scope": "chat-list"}
+    return {"contacts": contacts, "complete": complete, "scope": "chat-list", "identities": identities}
 
 
 def merge_contacts(config: dict, cache: dict, selected: object, scan_id: object) -> tuple[dict, int]:
@@ -127,6 +130,19 @@ def merge_contacts(config: dict, cache: dict, selected: object, scan_id: object)
     if len(existing) + len(added) > 50:
         raise ConfigError("最多保留 50 位好友，请减少勾选数量")
     updated = dict(config)
+    cache_identities = cache.get("identities") if isinstance(cache.get("identities"), dict) else {}
+    existing_identities = config.get("friend_identities")
+    merged_identities = dict(existing_identities) if isinstance(existing_identities, dict) else {}
+    identities_changed = False
+    for name in dict.fromkeys(selected):
+        identity = cache_identities.get(name)
+        if isinstance(identity, str) and identity.strip() and len(identity.strip()) <= 256:
+            cleaned_identity = identity.strip()
+            if merged_identities.get(name) != cleaned_identity:
+                merged_identities[name] = cleaned_identity
+                identities_changed = True
+    if merged_identities and (existing_identities is not None or identities_changed):
+        updated["friend_identities"] = merged_identities
     if isinstance(targets, list):
         defaults = config.get("messages")
         if added and not defaults:
@@ -148,6 +164,18 @@ def write_cache(path: Path, payload: dict) -> None:
     temporary.replace(path)
 
 
+def _configured_timezone(task_config_path: Path) -> str:
+    try:
+        raw = json.loads(task_config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "Asia/Shanghai"
+    if isinstance(raw, dict):
+        timezone = raw.get("timezone")
+        if isinstance(timezone, str) and timezone.strip():
+            return timezone.strip()
+    return "Asia/Shanghai"
+
+
 async def sync(settings, scan_id: str) -> int:
     cache_path = settings.artifacts_dir / CACHE_NAME
     payload = {"scanId": scan_id, "syncedAt": datetime.now().astimezone().isoformat(), "contacts": [], "complete": False}
@@ -165,7 +193,7 @@ async def sync(settings, scan_id: str) -> int:
         write_cache(cache_path, payload)
         try:
             from app.streaks import remember_baselines
-            remember_baselines(settings.artifacts_dir, payload)
+            remember_baselines(settings.artifacts_dir, payload, timezone=_configured_timezone(settings.task_config_path))
         except (OSError, ValueError):
             pass  # The observed cache remains usable; never erase a damaged tracker.
         print(f"聊天列表同步完成，共读取 {len(payload['contacts'])} 个名称", flush=True)

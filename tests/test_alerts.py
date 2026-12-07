@@ -4,6 +4,7 @@ import pytest
 from playwright.async_api import expect
 from app import alerts
 from test_contacts_api import server, http_request, page
+from ui_test_utils import fulfill_ui_asset
 
 
 def config(**kwargs):
@@ -100,7 +101,7 @@ async def test_notification_settings_ui(page,server,http_request,monkeypatch,wid
         if path.path.startswith('/api/'):
             status,body=http_request(path.path+('?' + path.query if path.query else ''),r.request.post_data_json if r.request.method=='POST' else None)
             return await r.fulfill(status=status,json=body)
-        await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        await fulfill_ui_asset(r, server.ROOT)
     await page.set_viewport_size({'width':width,'height':900})
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://notifications.test/**',route)
@@ -109,3 +110,46 @@ async def test_notification_settings_ui(page,server,http_request,monkeypatch,wid
     await expect(page.locator('#notificationTest')).to_have_count(0)
     assert not calls
     assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+
+
+def test_cross_platform_local_notifications(tmp_path, monkeypatch):
+    from app import notifier
+
+    calls = []
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+
+    monkeypatch.setattr(notifier.subprocess, 'run', fake_run)
+
+    # macOS
+    monkeypatch.setattr(notifier.sys, 'platform', 'darwin')
+    assert notifier.local_notification_available() is True
+    alerts.deliver({'channel': 'local', 'url': '', 'secret': ''}, 'main', {'failed': '失败 1 位'})
+    assert calls[-1][0][0] == '/usr/bin/osascript'
+    assert '异常提醒' in calls[-1][0][-1]
+
+    # Windows (PowerShell Toast / BalloonTip via UTF-16LE EncodedCommand + env)
+    monkeypatch.setattr(notifier.sys, 'platform', 'win32')
+    assert notifier.local_notification_available() is True
+    saved = alerts.save_settings(tmp_path, config(channel='local', url='', secret=''))
+    assert saved['localAvailable'] is True
+    alerts.deliver({'channel': 'local', 'url': '', 'secret': ''}, 'main', {'failed': "含单引号'与<xml>"})
+    win_cmd, win_kwargs = calls[-1]
+    assert win_cmd[0] == 'powershell' and '-EncodedCommand' in win_cmd
+    assert win_kwargs['env']['DOUYIN_NOTIFY_TITLE'] == '抖音自动续火花 · 异常提醒'
+    assert "含单引号'与<xml>" in win_kwargs['env']['DOUYIN_NOTIFY_BODY']
+
+    # Linux with notify-send
+    monkeypatch.setattr(notifier.sys, 'platform', 'linux')
+    monkeypatch.setattr(notifier.shutil, 'which', lambda name: '/usr/bin/notify-send' if name == 'notify-send' else None)
+    assert notifier.local_notification_available() is True
+    alerts.deliver({'channel': 'local', 'url': '', 'secret': ''}, 'main', {'login': '需要重新登录'})
+    assert calls[-1][0][:3] == ['/usr/bin/notify-send', '--app-name=抖音自动续火花', '--']
+
+    # Linux without notify-send
+    monkeypatch.setattr(notifier.shutil, 'which', lambda _name: None)
+    assert notifier.local_notification_available() is False
+    with pytest.raises(ValueError, match='暂不支持本机通知'):
+        alerts.save_settings(tmp_path, config(channel='local', url='', secret=''))
+    with pytest.raises(ValueError, match='notify-send'):
+        alerts.deliver({'channel': 'local', 'url': '', 'secret': ''}, 'main', {'login': '需要重新登录'})

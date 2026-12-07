@@ -5,6 +5,7 @@ from playwright.async_api import expect
 from app.streaks import SOURCE, snapshot
 from app.contacts import collect_contacts
 from test_contacts_api import server, http_request, page
+from ui_test_utils import fulfill_ui_asset
 
 
 def cache(days=457,stamp='2026-11-14T09:00:00+08:00'):
@@ -75,7 +76,7 @@ async def test_friend_streak_display_unknown_and_stale(page,server,http_request,
         path=urlsplit(r.request.url).path
         if path=='/api/stream':return await r.fulfill(content_type='text/event-stream',body='\n')
         if path=='/api/state':return await r.fulfill(json=data)
-        await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        await fulfill_ui_asset(r, server.ROOT)
     await page.set_viewport_size({'width':width,'height':900})
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://streaks.test/**',route)

@@ -12,6 +12,20 @@ from app.history import message_id
 from app.holidays import greeting_for, calendar_from, HOLIDAYS
 
 
+def identities_for(config) -> dict[str, str]:
+    raw = config.get("friend_identities", {})
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError("好友会话标识格式不正确")
+    result: dict[str, str] = {}
+    for name, value in raw.items():
+        if not isinstance(name, str) or not isinstance(value, str) or not value.strip() or len(value.strip()) > 256:
+            raise ConfigError("好友会话标识格式不正确")
+        result[name] = value.strip()
+    return result
+
+
 def names(config):
     targets = config.get("targets")
     if isinstance(targets, list) and any(not isinstance(row, dict) or not isinstance(row.get("name"), str) for row in targets):
@@ -55,6 +69,7 @@ def effective_rows(config):
     if not isinstance(frozen, dict):
         raise ConfigError("当日消息快照格式不正确")
     frozen = frozen.get("targets", {}) if frozen.get("date") == today else {}
+    identities = identities_for(config)
     rows = []
     for name in names(config):
         rule = rule_for(config, name)
@@ -65,7 +80,10 @@ def effective_rows(config):
         special = greeting_for(today) if rule.get("holiday_enabled", True) else None
         if special:
             messages = [{"type": "text", "value": rule.get("holiday_greetings", {}).get(today, special["text"])}]
-        rows.append({"name": name, "messages": frozen.get(name, messages), "enabled": rule.get("enabled", True)})
+        row = {"name": name, "messages": frozen.get(name, messages), "enabled": rule.get("enabled", True)}
+        if name in identities:
+            row["conversation_id"] = identities[name]
+        rows.append(row)
     return rows
 
 

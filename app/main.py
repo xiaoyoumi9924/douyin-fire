@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import logging
+import logging.handlers
 import os
 import random
 import re
@@ -13,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.artifacts import emit_panel_event, prune_artifacts
 from app.browser import AuthenticationError, RiskControlError, SearchBoxNotReadyError, open_douyin, open_private_messages, save_trace, verify_login
 from app.config import ConfigError, load_settings, load_task
 from app.douyin import DouyinChat, PageOperationError
@@ -186,9 +188,15 @@ async def run(
 
                     try:
                         LOGGER.info("处理好友: %s", alias)
+                        emit_panel_event("target", alias=alias)
 
                         # 使用智能重试策略打开目标
-                        await _open_target_with_retry(chat, target.name, task.target_open_retries)
+                        await _open_target_with_retry(
+                            chat,
+                            target.name,
+                            task.target_open_retries,
+                            conversation_id=target.conversation_id,
+                        )
 
                         if not dry_run:
                             for message_index, message in enumerate(target.messages):
@@ -233,6 +241,7 @@ async def run(
 
                         # 记录目标成功
                         results.append(TargetResult(target=target.name, status="success", sent=sent, target_alias=alias))
+                        emit_panel_event("stamp", alias=alias, ok=True)
                         metrics.record_target_success(sent)
                         target_progress.finish_target("success")
 
@@ -250,6 +259,7 @@ async def run(
                                 LOGGER.exception("保存 trace 失败")
 
                         results.append(TargetResult(target=target.name, status="failed", sent=sent, error=str(exc), target_alias=alias))
+                        emit_panel_event("stamp", alias=alias, ok=False)
                         metrics.record_target_failure(type(exc).__name__, sent)
                         target_progress.finish_target("failed")
                         fatal_error = exc
@@ -272,6 +282,7 @@ async def run(
 
                         outcome_status = "unknown" if isinstance(exc, SendOutcomeUnknownError) else "failed"
                         results.append(TargetResult(target=target.name, status=outcome_status, sent=sent, error=str(exc), target_alias=alias))
+                        emit_panel_event("stamp", alias=alias, ok=False)
                         metrics.record_target_failure(type(exc).__name__, sent)
                         target_progress.finish_target("failed")
 
@@ -331,8 +342,13 @@ async def run(
         aliases,
         started_at=metrics.started_at,
         duration_seconds=metrics.total_duration_seconds,
+        timezone=task.timezone,
         **({"message_scoped": True} if review_message else {}),
     )
+    try:
+        prune_artifacts(settings.artifacts_dir)
+    except OSError as exc:
+        LOGGER.warning("清理旧产物失败，不影响本次任务结果: %s", exc)
     await _notify_dingtalk(settings, task.task_id, dry_run, results, screenshots)
     await _notify_webhook(settings, task.task_id, dry_run, results, screenshots)
     await send_macos_notification(dry_run, results)
@@ -340,6 +356,7 @@ async def run(
     failed = sum(result.status == "failed" for result in results)
     unknown = sum(result.status == "unknown" for result in results)
     LOGGER.info("执行结束: 成功 %d，失败 %d，待核对 %d", succeeded, failed, unknown)
+    emit_panel_event("summary", ok=succeeded, failed=failed, unknown=unknown)
 
     if fatal_error is not None:
         raise fatal_error
@@ -408,7 +425,12 @@ def _configure_logging(
             pattern = pattern.replace(" %(message)s", f" [{label}] %(message)s")
         formatter = RedactingFormatter(pattern, aliases=aliases)
         artifacts_dir.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(artifacts_dir / "run.log", encoding="utf-8")
+        file_handler = logging.handlers.RotatingFileHandler(
+            artifacts_dir / "run.log",
+            maxBytes=5 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
         file_handler.setFormatter(formatter)
         stream_handler = logging.StreamHandler()
         stream_handler.setFormatter(formatter)
@@ -559,6 +581,7 @@ def _write_results(
     *,
     started_at: str | None = None,
     duration_seconds: float | None = None,
+    timezone: str = "Asia/Shanghai",
     message_scoped: bool = False,
 ) -> None:
     payload: dict = {
@@ -575,7 +598,7 @@ def _write_results(
         payload["duration_seconds"] = round(float(duration_seconds), 1)
     try:
         from app.streaks import record_success
-        record_success(artifacts_dir, results, dry_run)
+        record_success(artifacts_dir, results, dry_run, timezone=timezone)
     except (OSError, ValueError, TypeError):
         LOGGER.warning("本地火花累计保存失败，不影响发送结果")
     (artifacts_dir / "result.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -737,13 +760,19 @@ async def _send_message_with_retry(
             return
 
 
-async def _open_target_with_retry(chat: DouyinChat, target_name: str, max_retries: int) -> None:
+async def _open_target_with_retry(
+    chat: DouyinChat,
+    target_name: str,
+    max_retries: int,
+    conversation_id: str | None = None,
+) -> None:
     """使用智能重试策略打开目标聊天。
 
     Args:
         chat: DouyinChat 实例
         target_name: 目标好友名称
         max_retries: 最大重试次数（来自配置）
+        conversation_id: 可选稳定会话 ID，用于同名消歧与串聊校验
 
     Raises:
         Exception: 最后一次重试失败后抛出
@@ -752,7 +781,8 @@ async def _open_target_with_retry(chat: DouyinChat, target_name: str, max_retrie
 
     for attempt in range(max_retries + 1):
         try:
-            await chat.open_target(target_name, retries=0)  # 单次尝试，重试逻辑在这里控制
+            kwargs = {"conversation_id": conversation_id} if conversation_id is not None else {}
+            await chat.open_target(target_name, retries=0, **kwargs)  # 单次尝试，重试逻辑在这里控制
             return
         except Exception as exc:
             last_exception = exc

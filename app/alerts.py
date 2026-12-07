@@ -8,6 +8,7 @@ import sys
 from urllib.parse import urlsplit
 
 from app.history import run_lock
+from app.notifier import deliver_local_notification, local_notification_available
 
 KINDS = {'login': '登录需要处理', 'failed': '今天有发送失败', 'unknown': '有发送结果待核对', 'overdue': '今天的发送尚未完成'}
 DEFAULT = {'enabled': True, 'channel': 'local', 'events': list(KINDS), 'delayMinutes': 60, 'url': '', 'secret': ''}
@@ -36,7 +37,7 @@ def settings(folder):
 def public_settings(folder):
     config = settings(folder)
     status = read(folder/'notification-status.json', {})
-    return {k: config[k] for k in ('enabled','channel','events','delayMinutes')} | {'urlConfigured':bool(config['url']), 'secretConfigured':bool(config['secret']), 'localAvailable':sys.platform=='darwin', 'delivery':status}
+    return {k: config[k] for k in ('enabled','channel','events','delayMinutes')} | {'urlConfigured':bool(config['url']), 'secretConfigured':bool(config['secret']), 'localAvailable':local_notification_available(), 'delivery':status}
 
 
 def save_settings(folder, data):
@@ -60,7 +61,7 @@ def save_settings(folder, data):
             raise ValueError('请填写钉钉自定义机器人的通知地址')
     if data['enabled']:
         if not events: raise ValueError('请至少选择一种提醒条件')
-        if data['channel']=='local' and sys.platform!='darwin': raise ValueError('当前系统暂不支持本机通知，请选择其他方式')
+        if data['channel']=='local' and not local_notification_available(): raise ValueError('当前系统暂不支持本机通知，请选择其他方式')
         if data['channel']!='local' and not url: raise ValueError('请先填写通知地址')
     write(folder/'notification-settings.json', {'enabled':True,'channel':data['channel'],'events':list(dict.fromkeys(events)),'delayMinutes':delay,'url':url,'secret':secret})
     return public_settings(folder)
@@ -89,9 +90,7 @@ def deliver(config, account_id, events, *, test=False):
     text='这是一条测试通知，不会发送抖音消息。' if test else '\n'.join(events.values())
     text=f'账户 {account_id}\n{text}'
     if config['channel']=='local':
-        if sys.platform!='darwin':raise ValueError('当前系统暂不支持本机通知')
-        script='on run argv\n display notification (item 1 of argv) with title (item 2 of argv)\nend run'
-        subprocess.run(['/usr/bin/osascript','-e',script,text,title],check=True,capture_output=True,timeout=8)
+        deliver_local_notification(title, text)
     elif config['channel']=='dingtalk':
         if not config['url']:raise ValueError('尚未配置通知地址')
         url=_signed_webhook_url(config['url'],config['secret']) if config['secret'] else config['url']

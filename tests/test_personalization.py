@@ -60,11 +60,23 @@ def test_year_specific_lunar_holidays_do_not_repeat_in_wrong_year(monkeypatch):
 def test_upcoming_calendar_has_verified_dates_only():
     from app.rules import upcoming_dates
     from datetime import date
+    from app.holidays import HOLIDAYS, VALID_FROM, VALID_UNTIL, calendar_from, days_until_expiry
     result = upcoming_dates({}, date(2026, 11, 13))
-    assert len(result) == 11
     assert result[0]["date"] == "2026-12-22"
     assert result[-1]["date"] == "2027-10-08"
-    assert upcoming_dates({}, date(2028, 1, 1)) == []
+    assert [row["name"] for row in result].count("中秋节") == 1
+    full = calendar_from(date(2026, 11, 13), horizon_days=None)
+    assert full[-1]["date"] == "2030-12-22"
+    dates = [row[0] for row in HOLIDAYS]
+    assert dates == sorted(dates) and len(dates) == len(set(dates))
+    assert all(VALID_FROM <= day <= VALID_UNTIL for day in dates)
+    # 农历节日必须按年份给出，不能在错误的年份重复同一公历日期。
+    assert [row["name"] for row in upcoming_dates({}, date(2028, 1, 1)) if row["date"].startswith("2028")].count("中秋节") == 1
+    assert upcoming_dates({}, date(2031, 1, 1)) == []
+    assert days_until_expiry(date(2030, 12, 30)) == 1 and days_until_expiry(date(2031, 1, 2)) < 0
+    from app.holidays import greeting_for
+    assert greeting_for("2028-10-03")["name"] == "中秋节" and greeting_for("2029-09-22")["name"] == "中秋节"
+    assert greeting_for("2028-02-09")["name"] == "元宵节" and greeting_for("2028-01-25")["name"] == "除夕"
 
 
 def test_removed_birthday_never_triggers_and_same_day_snapshot_wins(monkeypatch):
@@ -189,3 +201,31 @@ def test_custom_holiday_save_preserve_and_validate(server, http_request):
         body['holidayGreetings'] = value
         assert http_request('/api/friends/rule', body)[0] == 400
         assert server.CONFIG.read_bytes() == before
+
+
+def test_holiday_calendar_expiry_warning_in_health_report():
+    from app import health
+
+    base_state = {
+        'accountEnabled': True,
+        'credential': {'present': True, 'health': 'valid'},
+        'friends': ['甲'],
+        'friendStatuses': ['pending'],
+        'sendQueueReady': True,
+        'unknownTargets': [],
+        'pendingTargets': ['甲'],
+        'catchUp': {},
+        'schedule': {'hour': 8, 'minute': 0, 'next': '明天 08:00'},
+    }
+    scheduler = {'status': 'ok', 'detail': 'ok'}
+
+    normal = health.report({**base_state, 'now': '2026-06-01T07:00:00+08:00'}, scheduler)
+    assert not any('节日表' in item['title'] for item in normal['issues'])
+
+    soon = health.report({**base_state, 'now': '2030-11-15T07:00:00+08:00'}, scheduler)
+    assert any(item['title'] == '内置节日表即将到期' for item in soon['issues'])
+    assert soon['summary']['status'] == 'waiting'
+
+    expired = health.report({**base_state, 'now': '2031-01-02T07:00:00+08:00'}, scheduler)
+    assert any(item['title'] == '内置节日表已到期' for item in expired['issues'])
+    assert expired['summary']['status'] == 'waiting'

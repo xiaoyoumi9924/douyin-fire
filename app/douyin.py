@@ -34,13 +34,16 @@ class DouyinChat:
         self.timeout_ms = timeout_ms
         self.confirm_timeout_ms = confirm_timeout_ms
         self._recipient_name: str | None = None
+        self._recipient_id: str | None = None
 
-    async def open_target(self, name: str, retries: int = 1) -> None:
+    async def open_target(self, name: str, retries: int = 1, conversation_id: str | None = None) -> None:
         self._recipient_name = None
+        self._recipient_id = None
         last_error: Exception | None = None
+        kwargs = {"conversation_id": conversation_id} if conversation_id is not None else {}
         for attempt in range(retries + 1):
             try:
-                await self._open_target_once(name)
+                await self._open_target_once(name, **kwargs)
                 return
             except RecipientIdentityError:
                 raise
@@ -52,21 +55,22 @@ class DouyinChat:
             raise last_error
         raise PageOperationError("打开聊天失败")
 
-    async def _open_target_once(self, name: str) -> None:
+    async def _open_target_once(self, name: str, conversation_id: str | None = None) -> None:
         search = await first_visible(self.page, SEARCH_INPUTS, self.timeout_ms)
         await search.click()
         await search.fill("")
         await search.fill(name)
         await self.page.wait_for_timeout(1_500)
 
-        result = await self._search_result(name)
+        result = await (self._search_result(name, conversation_id=conversation_id) if conversation_id is not None else self._search_result(name))
         if result is None:
             raise PageOperationError("搜索不到目标好友")
         await result.click(force=True)
-        await self._confirm_opened(name)
+        await (self._confirm_opened(name, conversation_id=conversation_id) if conversation_id is not None else self._confirm_opened(name))
         self._recipient_name = name
+        self._recipient_id = conversation_id
 
-    async def _search_result(self, name: str) -> Locator | None:
+    async def _search_result(self, name: str, conversation_id: str | None = None) -> Locator | None:
         # Search mode renders a separate SearchPanel. Its "发消息" action is the
         # correct control; clicking the hidden conversation cache does not mount
         # the composer.
@@ -99,7 +103,7 @@ class DouyinChat:
                 item = search_items.nth(index)
                 if await matcher(item, name_selectors, name) is not None:
                     matches.append(item)
-            match = await _unique_recipient(matches)
+            match = await _select_by_identity(matches, conversation_id)
             if match is not None:
                 button = match.locator('[class*="SearchPanelitemchat_btn"]').first
                 if await button.count() and await button.is_visible():
@@ -131,7 +135,7 @@ class DouyinChat:
                     row = rows.nth(index)
                     if await row.is_visible() and await matcher(row, title_selectors, name) is not None:
                         matches.append(row)
-            match = await _unique_recipient(matches)
+            match = await _select_by_identity(matches, conversation_id)
             if match is not None:
                 return match
         # Hidden title nodes may be a stale conversation cache. They cannot
@@ -141,24 +145,33 @@ class DouyinChat:
     async def assert_recipient(self) -> None:
         if self._recipient_name is None:
             raise RecipientChangedError("尚未确认目标会话，已停止发送")
-        if await self._chat_open_error(self._recipient_name) is not None:
+        error = await (
+            self._chat_open_error(self._recipient_name, conversation_id=self._recipient_id)
+            if self._recipient_id is not None
+            else self._chat_open_error(self._recipient_name)
+        )
+        if error is not None:
             raise RecipientChangedError("当前会话或输入框已变化，已停止发送，请人工确认目标好友")
 
     async def message_input(self) -> Locator:
         return await first_visible(self.page, MESSAGE_INPUTS, self.timeout_ms)
 
-    async def _confirm_opened(self, name: str, timeout_ms: int | None = None) -> None:
+    async def _confirm_opened(self, name: str, timeout_ms: int | None = None, conversation_id: str | None = None) -> None:
         timeout = timeout_ms if timeout_ms is not None else self.confirm_timeout_ms
         deadline = asyncio.get_running_loop().time() + timeout / 1000
         while True:
-            last_error = await self._chat_open_error(name)
+            last_error = await (
+                self._chat_open_error(name, conversation_id=conversation_id)
+                if conversation_id is not None
+                else self._chat_open_error(name)
+            )
             if last_error is None:
                 return
             if asyncio.get_running_loop().time() >= deadline:
                 raise last_error
             await self.page.wait_for_timeout(500)
 
-    async def _chat_open_error(self, name: str) -> PageOperationError | None:
+    async def _chat_open_error(self, name: str, conversation_id: str | None = None) -> PageOperationError | None:
         # A successful dry run must prove both that the requested conversation is
         # open and that its composer is ready. A title can render before the
         # message editor mounts, so title-only confirmation can produce a false
@@ -178,6 +191,7 @@ class DouyinChat:
             '[class*="Nickname"]',
         )
         title_confirmed = False
+        id_mismatch = False
         for selector in CHAT_PANEL_MARKERS[:3]:
             headers = self.page.locator(selector)
             for index in range(await headers.count()):
@@ -188,14 +202,21 @@ class DouyinChat:
                 except Exception:
                     continue
                 if await _header_recipient_matches(header, title_selectors, name):
+                    if conversation_id is not None:
+                        actual_id = await _locator_conversation_id(header)
+                        if actual_id is not None and actual_id != conversation_id:
+                            id_mismatch = True
+                            continue
                     title_confirmed = True
                     break
             if title_confirmed:
                 break
 
         composer_visible = await self._composer_visible()
-        if title_confirmed and composer_visible:
+        if title_confirmed and composer_visible and not id_mismatch:
             return None
+        if id_mismatch:
+            return PageOperationError("当前打开的会话标识与已绑定好友不一致，请人工核对")
         return PageOperationError(
             "点击搜索结果后未能确认消息可发送 "
             f"（聊天标题: {'已确认' if title_confirmed else '未确认'}，"
@@ -213,7 +234,7 @@ class DouyinChat:
         return False
 
 
-async def _unique_recipient(matches: list[Locator]) -> Locator | None:
+async def _dedupe_locators(matches: list[Locator]) -> list[Locator]:
     unique: list[Locator] = []
     for candidate in matches:
         duplicate = False
@@ -231,9 +252,58 @@ async def _unique_recipient(matches: list[Locator]) -> Locator | None:
                 unique.remove(previous)
         if not duplicate:
             unique.append(candidate)
+    return unique
+
+
+async def _locator_conversation_id(locator: Locator) -> str | None:
+    evaluate = getattr(locator, "evaluate", None)
+    if evaluate is None:
+        return None
+    try:
+        value = await evaluate(
+            """node => {
+                const readId = el => el ? (
+                    el.getAttribute('data-conversation-id')
+                    || el.getAttribute('data-conversation-short-id')
+                    || el.getAttribute('data-id')
+                    || ''
+                ) : '';
+                const own = readId(node);
+                if (own) return own;
+                const parent = node.closest ? node.closest('[data-conversation-id], [data-conversation-short-id], [data-id]') : null;
+                const fromParent = readId(parent);
+                if (fromParent) return fromParent;
+                const child = node.querySelector ? node.querySelector('[data-conversation-id], [data-conversation-short-id], [data-id]') : null;
+                return readId(child);
+            }"""
+        )
+    except Exception:
+        return None
+    if isinstance(value, str) and value.strip():
+        return value.strip()[:256]
+    return None
+
+
+async def _select_by_identity(matches: list[Locator], conversation_id: str | None = None) -> Locator | None:
+    unique = await _dedupe_locators(matches)
+    if not unique:
+        return None
+    if conversation_id:
+        ids = [await _locator_conversation_id(candidate) for candidate in unique]
+        if any(item is not None for item in ids):
+            matched = [candidate for candidate, item in zip(unique, ids) if item == conversation_id]
+            if len(matched) == 1:
+                return matched[0]
+            if len(matched) > 1:
+                raise RecipientIdentityError("发现多个同名会话，已停止发送，请在抖音设置不同备注后重新同步")
+            raise RecipientIdentityError("搜索结果与已绑定的会话不一致，已停止发送，请重新同步核对")
     if len(unique) > 1:
         raise RecipientIdentityError("发现多个同名会话，已停止发送，请在抖音设置不同备注后重新同步")
-    return unique[0] if unique else None
+    return unique[0]
+
+
+async def _unique_recipient(matches: list[Locator]) -> Locator | None:
+    return await _select_by_identity(matches, None)
 
 
 async def _visible_exact_text_locator(

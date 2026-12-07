@@ -135,7 +135,17 @@ def _parse_target(raw: Any, index: int, config_dir: Path) -> Target:
         raise ConfigError(f"{label}.enabled 必须是布尔值")
     if not isinstance(messages_raw, list) or (enabled and not messages_raw):
         raise ConfigError(f"{label}.messages 必须是非空数组")
-    return Target(name=name, messages=tuple(_parse_message(item, f"{label}.messages[{i}]", config_dir) for i, item in enumerate(messages_raw)), enabled=enabled)
+    conversation_id = raw.get("conversation_id")
+    if conversation_id is not None:
+        conversation_id = _non_empty_string(conversation_id, f"{label}.conversation_id")
+        if len(conversation_id) > 256:
+            raise ConfigError(f"{label}.conversation_id 长度不能超过 256")
+    return Target(
+        name=name,
+        messages=tuple(_parse_message(item, f"{label}.messages[{i}]", config_dir) for i, item in enumerate(messages_raw)),
+        enabled=enabled,
+        conversation_id=conversation_id,
+    )
 
 
 def _parse_message(raw: Any, label: str, config_dir: Path) -> Message:
