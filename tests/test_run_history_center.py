@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from app.main import _append_run_history
 from test_contacts_api import server, http_request, page
 from playwright.async_api import expect
+from ui_test_utils import fulfill_ui_asset
 
 
 def seed(server, count=35):
@@ -38,7 +39,7 @@ async def test_history_paging_and_filter_ui(page, server, http_request):
         if parsed.path.startswith('/api/'):
             status, body = http_request(parsed.path + ('?' + parsed.query if parsed.query else ''))
             return await r.fulfill(status=status,json=body)
-        await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        await fulfill_ui_asset(r, server.ROOT)
     await page.route('http://history.test/**',route)
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.goto('http://history.test/#/accounts/main/system')

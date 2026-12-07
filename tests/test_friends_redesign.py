@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.async_api import expect
 from test_contacts_api import page, server, http_request
+from ui_test_utils import fulfill_ui_asset
 
 
 async def install_friends(page, server, http_request, variant='normal'):
@@ -39,7 +40,7 @@ async def install_friends(page, server, http_request, variant='normal'):
                 if variant == 'failure' and parsed.path == '/api/friends/rule':
                     return await r.fulfill(status=409, json={'error': '任务正在运行，暂时不能保存'})
             status, data = http_request(parsed.path + ('?' + parsed.query if parsed.query else ''), req.post_data_json if req.method == 'POST' else None)
-            if status == 200 and (parsed.path == '/api/state' and parsed.query or variant == 'streak_sorted' and parsed.path == '/api/friends/rule'):
+            if status == 200 and (parsed.path == '/api/state' and parsed.query or variant == 'streak_sorted' and parsed.path in ('/api/friends/rule', '/api/friends')):
                 data['friendStreaks'] = {data['friends'][0]: {'status': 'local', 'days': 37, 'observedAt': '2026-11-14T07:00:00+08:00'}} if data['friends'] else {}
                 data['accountName'] = '日常账号' if variant != 'long' else '这是一个很长很长的隔离测试账户名称'
                 data['credential'] = {'present': True, 'health': 'unchecked'}
@@ -61,7 +62,7 @@ async def install_friends(page, server, http_request, variant='normal'):
                 if variant == 'states':
                     data['friendStatuses'][:2] = ['failed', 'paused']
             return await r.fulfill(status=status, json=data)
-        return await r.fulfill(content_type='text/html', body=(server.ROOT / 'ui/static/index.html').read_text())
+        return await fulfill_ui_asset(r, server.ROOT)
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed', '1')")
     await page.route('http://friends.test/**', route)
     await page.goto('http://friends.test/#/accounts/main/friends')

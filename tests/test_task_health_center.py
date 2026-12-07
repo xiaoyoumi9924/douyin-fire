@@ -4,6 +4,7 @@ import pytest
 from playwright.async_api import expect
 from app.health import report
 from test_contacts_api import server, http_request, page
+from ui_test_utils import fulfill_ui_asset
 
 
 def ready_state():
@@ -57,7 +58,7 @@ async def test_health_ui_read_only_refresh_and_recovery(page,server,http_request
             requests.append(r.request.method)
             if len(requests)==1:return await r.fulfill(status=503,json={'error':'临时不可用'})
             return await r.fulfill(json=health)
-        await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        await fulfill_ui_asset(r, server.ROOT)
     await page.set_viewport_size({'width':width,'height':900})
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://task.test/**',route)

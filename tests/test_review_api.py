@@ -7,6 +7,7 @@ from playwright.async_api import expect
 
 from app.history import run_lock
 from test_contacts_api import page, server, http_request
+from ui_test_utils import fulfill_ui_asset
 
 
 def seed(server):
@@ -84,7 +85,7 @@ async def test_ui_not_sent_retries_once_and_reports_outcome(page, server, width,
             return await request_route.fulfill(json={"started": "review-retry"})
         if "/api/review" in url:
             return await request_route.fulfill(json=data)
-        await request_route.fulfill(content_type="text/html", body=(server.ROOT / "ui/static/index.html").read_text())
+        await fulfill_ui_asset(request_route, server.ROOT)
     await page.set_viewport_size({"width": width, "height": height})
     await page.route("http://review.test/**", route)
     await page.goto("http://review.test/#/accounts/main/friends")

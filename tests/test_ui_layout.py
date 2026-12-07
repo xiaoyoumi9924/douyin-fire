@@ -7,6 +7,7 @@ import pytest
 from playwright.async_api import expect
 
 from test_contacts_api import page, server, http_request
+from ui_test_utils import fulfill_ui_asset
 
 
 @pytest.mark.parametrize("width,height", [(1320, 900), (1024, 900), (390, 844)])
@@ -26,7 +27,7 @@ async def test_workspaces_fit_and_removed_panels_stay_removed(page, server, http
             assert request.method == "GET", "Layout review must not change data or start tasks"
             status, body = http_request(parsed.path + ("?" + parsed.query if parsed.query else ""))
             return await request_route.fulfill(status=status, json=body)
-        await request_route.fulfill(content_type="text/html", body=(server.ROOT / "ui/static/index.html").read_text())
+        await fulfill_ui_asset(request_route, server.ROOT)
 
     await page.set_viewport_size({"width": width, "height": height})
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed', '1')")
@@ -76,7 +77,7 @@ async def test_login_check_updates_status_without_removed_panel(page, server, ou
             return await request_route.fulfill(json={"credential": {"present": True, "health": outcome, "detail": "本次登录检查的说明"}, "running": None})
         if parsed.path == "/api/state":
             return await request_route.fulfill(json=state)
-        await request_route.fulfill(content_type="text/html", body=(server.ROOT / "ui/static/index.html").read_text())
+        await fulfill_ui_asset(request_route, server.ROOT)
 
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed', '1')")
     await page.route("http://login.test/**", route)
@@ -102,7 +103,7 @@ async def test_navigation_geometry_is_stable_across_workspace_switches(page,serv
             assert r.request.method=='GET'
             status,data=http_request(parsed.path+('?' + parsed.query if parsed.query else ''))
             return await r.fulfill(status=status,json=data)
-        await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        await fulfill_ui_asset(r, server.ROOT)
     await page.set_viewport_size({'width':width,'height':height})
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://navigation.test/**',route)

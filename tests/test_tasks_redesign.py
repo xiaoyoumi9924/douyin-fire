@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.async_api import expect
 from test_contacts_api import page, server
+from ui_test_utils import fulfill_ui_asset
 
 
 async def install_tasks(page, server, variant='normal'):
@@ -79,7 +80,7 @@ async def install_tasks(page, server, variant='normal'):
                     data.update(accountId='second',accountName='备用账号')
                 return await r.fulfill(json=data)
             return await r.fulfill(json={})
-        return await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        return await fulfill_ui_asset(r, server.ROOT)
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://tasks.test/**',route)
     await page.goto('http://tasks.test/#/accounts/main/tasks')

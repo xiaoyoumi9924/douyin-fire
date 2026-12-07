@@ -8,6 +8,7 @@ from urllib.parse import urlsplit, unquote
 import pytest
 from playwright.async_api import expect
 from test_contacts_api import page, server, http_request
+from ui_test_utils import fulfill_ui_asset
 
 
 def sample_png(pink=False):
@@ -86,7 +87,7 @@ async def install_messages(page,server,http_request,variant='normal'):
                 data['credential']={'present':True,'health':'unchecked'}
                 if variant=='running': data['running']={'action':'send','accountId':'main'}
             return await r.fulfill(status=status,json=data)
-        return await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        return await fulfill_ui_asset(r, server.ROOT)
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://messages.test/**',route)
     await page.goto('http://messages.test/#/accounts/main/messages')

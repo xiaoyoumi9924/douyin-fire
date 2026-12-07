@@ -6,6 +6,7 @@ from app.groups import apply_batch,groups_for
 from app.config import ConfigError
 from app.history import History,message_id,run_lock
 from test_contacts_api import server,http_request,page
+from ui_test_utils import fulfill_ui_asset
 
 
 def test_group_changes_do_not_mutate_source_or_custom_messages():
@@ -64,7 +65,7 @@ async def test_batch_group_filter_pause_resume_ui(page,server,http_request,width
             if body:posts.append(parsed.path)
             status,data=http_request(parsed.path+('?' + parsed.query if parsed.query else ''),body)
             return await r.fulfill(status=status,json=data)
-        await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        await fulfill_ui_asset(r, server.ROOT)
     await page.set_viewport_size({'width':width,'height':900})
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     page.on('dialog',lambda dialog:dialog.accept())

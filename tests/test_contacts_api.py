@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.contacts import CACHE_NAME
+from ui_test_utils import fulfill_ui_asset
 
 
 @pytest.fixture
@@ -137,7 +138,7 @@ async def test_ui_selection_search_ambiguous_rows_and_import(page, server, width
         elif "/api/state" in url:
             payload = state
         else:
-            return await request_route.fulfill(content_type="text/html", body=(Path(server.ROOT) / "ui/static/index.html").read_text())
+            return await fulfill_ui_asset(request_route, server.ROOT)
         await request_route.fulfill(json=payload)
     await page.set_viewport_size({"width": width, "height": height})
     await page.route("http://sync.test/**", route)
@@ -191,7 +192,7 @@ async def test_ui_login_empty_and_failed_sync_are_recoverable(page, server, mode
             if mode == "error":
                 result["error"] = "抖音登录状态已失效"
             return await request_route.fulfill(json={"running": False, "result": result})
-        await request_route.fulfill(content_type="text/html", body=(server.ROOT / "ui/static/index.html").read_text())
+        await fulfill_ui_asset(request_route, server.ROOT)
     await page.route("http://sync.test/**", route)
     await page.goto("http://sync.test/#/accounts/main/friends")
     await page.locator("#welcomeDialog").evaluate("e => e.close()")

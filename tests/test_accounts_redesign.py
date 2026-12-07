@@ -9,6 +9,7 @@ import pytest
 from playwright.async_api import expect
 from app.main import _append_run_history
 from test_contacts_api import page,server,http_request
+from ui_test_utils import fulfill_ui_asset
 
 
 async def capture(page,name):
@@ -69,7 +70,7 @@ async def install_accounts(page,server,http_request,variant='normal'):
                 data.update(accountName='主账号' if variant=='reference' else '日常账号' if 'accountId=main' in parsed.query else data.get('accountName'),now='2026-11-15T13:20:00+08:00' if variant=='reference' else '2026-11-14T08:20:00+08:00')
                 data['schedule'].update(present=variant!='no_schedule',hour=7,minute=0,next='明天 07:00')
             return await r.fulfill(status=status,json=data)
-        return await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        return await fulfill_ui_asset(r, server.ROOT)
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://accounts.test/**',route)
     await page.goto('http://accounts.test/#/accounts/main/accounts')

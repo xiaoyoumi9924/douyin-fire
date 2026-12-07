@@ -8,6 +8,7 @@ import pytest
 from playwright.async_api import expect
 from app.main import _append_run_history
 from test_contacts_api import page, server, http_request
+from ui_test_utils import fulfill_ui_asset
 
 
 async def capture(page, name):
@@ -68,7 +69,7 @@ async def install_system(page, server, http_request, variant='normal', health='v
                 data['credential']={'present':controls['present'],'health':controls['health'],'checkedAt':('2026-11-15T13:10:00+08:00' if variant=='reference' else '2026-11-14T08:20:00+08:00') if controls['health']=='valid' else None}
                 if variant=='running': data['running']={'action':'send','accountId':'main'}
             return await r.fulfill(status=status,json=data)
-        return await r.fulfill(content_type='text/html',body=(server.ROOT/'ui/static/index.html').read_text())
+        return await fulfill_ui_asset(r, server.ROOT)
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed','1')")
     await page.route('http://system.test/**',route)
     await page.goto('http://system.test/#/accounts/main/system')

@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import pytest
 from playwright.async_api import expect
 from test_contacts_api import page, server
+from ui_test_utils import fulfill_ui_asset
 
 
 async def install_home(page, server, variant='complete'):
@@ -58,7 +59,7 @@ async def install_home(page, server, variant='complete'):
             if path == '/api/state':
                 return await request_route.fulfill(json=state if urlsplit(request.url).query else {'accounts': [{'id': 'main', 'name': '主账号' if variant=='reference' else '日常账号'}, {'id': 'second', 'name': '隔离账号'}]})
             return await request_route.fulfill(json={})
-        return await request_route.fulfill(content_type='text/html', body=(server.ROOT / 'ui/static/index.html').read_text())
+        return await fulfill_ui_asset(request_route, server.ROOT)
     await page.add_init_script("sessionStorage.setItem('douyin-fire:login-welcome-dismissed', '1')")
     await page.route('http://home.test/**', route)
     return posts

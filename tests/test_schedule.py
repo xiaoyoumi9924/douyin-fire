@@ -111,3 +111,92 @@ def test_repair_schedule_repoints_its_own_task(server, tmp_path, monkeypatch) ->
     server.repair_schedule_once()
 
     assert calls == [(7, 0)]
+
+
+def test_windows_schedule_escapes_single_quotes_in_data_dir(server, tmp_path, monkeypatch) -> None:
+    data_dir = tmp_path / "O'Brien"
+    data_dir.mkdir()
+    monkeypatch.setattr(server, "DATA_ROOT", data_dir)
+    monkeypatch.setattr(server, "scheduled_run_command", lambda h, m: ["C:\\app\\run.exe", "--catch-up", "--not-before", f"{h:02d}:{m:02d}"])
+
+    captured = []
+
+    def fake_run(command, **kwargs):
+        captured.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="")
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+
+    server._apply_windows_schedule(8, 30)
+
+    assert len(captured) == 1
+    ps_script = captured[0][-1]
+    assert f"-Execute '{str(data_dir / 'run-scheduled.cmd').replace(chr(39), chr(39) * 2)}'" in ps_script
+
+
+def test_account_runner_reads_per_account_not_before(tmp_path) -> None:
+    import json
+    from app.account_runner import _account_schedule_not_before
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"friends": ["甲"], "schedule": {"hour": 9, "minute": 5}}), encoding="utf-8")
+    assert _account_schedule_not_before(cfg) == "09:05"
+
+    cfg.write_text(json.dumps({"friends": ["甲"]}), encoding="utf-8")
+    assert _account_schedule_not_before(cfg) is None
+
+
+def test_per_account_schedule_persists_independently_and_picks_earliest_system_time(monkeypatch) -> None:
+    from test_contacts_api import server as isolated_server
+    import json
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    import threading
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        monkeypatch.setenv("DOUYIN_DATA_DIR", str(root))
+        import ui.server as srv_mod
+        srv = importlib.reload(srv_mod)
+        srv.write_json(srv.CONFIG, {"friends": ["甲"], "messages": [{"type": "text", "value": "早"}]})
+        applied = []
+        monkeypatch.setattr(srv, "apply_schedule", lambda h, m: applied.append((h, m)))
+        monkeypatch.setattr(srv, "current_schedule", lambda: {"present": bool(applied), "hour": applied[-1][0] if applied else 8, "minute": applied[-1][1] if applied else 0, "savedAt": None})
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def req(path, payload=None):
+                conn = HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+                if payload is None:
+                    conn.request("GET", path)
+                else:
+                    body = json.dumps(payload).encode("utf-8")
+                    conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                data = json.loads(resp.read().decode("utf-8"))
+                conn.close()
+                return resp.status, data
+
+            assert req("/api/accounts", {"name": "second"})[0] == 200
+            status, main_state = req("/api/schedule", {"accountId": "main", "hour": 9, "minute": 30})
+            assert status == 200
+            assert main_state["schedule"]["hour"] == 9 and main_state["schedule"]["minute"] == 30
+            assert main_state["schedule"]["scope"] == "account"
+            assert applied[-1] == (9, 30)
+
+            status, second_state = req("/api/schedule", {"accountId": "second", "hour": 7, "minute": 15})
+            assert status == 200
+            assert second_state["schedule"]["hour"] == 7 and second_state["schedule"]["minute"] == 15
+            # 系统级任务取两账户中最早的 07:15
+            assert applied[-1] == (7, 15)
+
+            # 主账号仍然保留自己独立的 09:30
+            _, main_after = req("/api/state?accountId=main")
+            assert main_after["schedule"]["hour"] == 9 and main_after["schedule"]["minute"] == 30
+        finally:
+            httpd.shutdown()
+            httpd.server_close()

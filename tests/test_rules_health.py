@@ -18,6 +18,7 @@ from app.models import Settings
 import app.health as health_module
 import app.rules as rules_module
 from test_contacts_api import server, http_request, page
+from ui_test_utils import fulfill_ui_asset
 
 
 def payload(name="原有好友", **kwargs):
@@ -251,7 +252,7 @@ async def test_rule_editor_and_health_ui(page, server, http_request, monkeypatch
         if parsed.path.startswith("/api/"):
             status, body = http_request(parsed.path + ("?" + parsed.query if parsed.query else ""), request.post_data_json if request.method == "POST" else None)
             return await request_route.fulfill(status=status, json=body)
-        await request_route.fulfill(content_type="text/html", body=(server.ROOT / "ui/static/index.html").read_text())
+        await fulfill_ui_asset(request_route, server.ROOT)
     await page.set_viewport_size({"width": width, "height": height})
     await page.route("http://rules.test/**", route)
     await page.goto("http://rules.test/#/accounts/main/friends")
